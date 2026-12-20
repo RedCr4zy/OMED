@@ -20,4 +20,8 @@ class AppVariables {
 
   /// Compose l'URL WebSocket a partir de l'hote et du port historiques.
   static String get websocketUrl => 'ws://$websocketHost:$websocketPort';
+
+  // Variables communes
+  // Hauteur commune aux barres de navigation de tous les ecrans.
+  static const double appBarHeight = 72;
 }

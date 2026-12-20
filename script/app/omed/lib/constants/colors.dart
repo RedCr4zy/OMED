@@ -8,23 +8,32 @@ class AppColors {
   /// Cette classe ne contient que des constantes statiques.
   AppColors._();
 
-  // Couleurs d'accent disponibles pour les composants.
-  static const Color primary = Color(0xFF7C5CFC);
-  static const Color secondary = Color(0xFF4C8DFF);
+  // Accents lumineux pensés pour rester lisibles sur les surfaces sombres.
+  static const Color primary = Color(0xFF9B8CFF);
+  static const Color secondary = Color(0xFF58D4E5);
+  static const Color accent = Color(0xFFFF83B7);
+  static const Color primaryGlow = Color(0x269B8CFF);
+  static const Color secondaryGlow = Color(0x2658D4E5);
+  static const Color waveAccent = Color(0x40FF83B7);
+  static const Color waveLine = Color(0x30F2F5FB);
 
-  // Fond global, surfaces de cartes/formulaires, bordure et transparence.
-  static const Color background = Color(0xFF0F1117);
-  static const Color primarySurface = Color(0xFFF5F5F5);
-  static const Color secondarySurface = Color(0xFF191D27);
-  static const Color outline = Color(0xFF503B31);
-  static const Color transparent = Color.fromARGB(0, 255, 255, 255);
+  // Surfaces, textes et contours de l'interface.
+  static const Color background = Color(0xFF0B1020);
+  static const Color secondarySurface = Color(0xFF151F33);
+  static const Color elevatedSurface = Color(0xFF1D2A43);
+  static const Color primarySurface = Color(0xFFF4F6FC);
+  static const Color outline = Color(0xFF354460);
+  static const Color transparent = Color(0x00000000);
+  static const Color textPrimary = Color(0xFFF2F5FB);
+  static const Color textSecondary = Color(0xFFB6C2D6);
+  static const Color textDisabled = Color(0xFF7E8AA2);
 
-  // Couleurs des textes principaux et secondaires.
-  static const Color textPrimary = Color(0xFFF5F7FA);
-  static const Color textSecondary = Color(0xFF9CA3AF);
+  // Couleurs sémantiques pour les états et retours utilisateur.
+  static const Color success = Color(0xFF56D6A0);
+  static const Color warning = Color(0xFFF5C76A);
+  static const Color error = Color(0xFFFF778F);
 
-  // Couleurs semantiques pour les etats de succes, avertissement et erreur.
-  static const Color success = Color(0xFF4CAF50);
-  static const Color warning = Color(0xFFFFC107);
-  static const Color error = Color(0xFFF44336);
+  // Alias gardés pour les écrans de navigation existants.
+  static const Color unselectedColor = textSecondary;
+  static const Color selectedColor = textPrimary;
 }

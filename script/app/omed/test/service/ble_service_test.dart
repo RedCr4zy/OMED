@@ -9,6 +9,8 @@ import 'package:universal_ble/universal_ble.dart' hide BleService;
 // =========================================
 /// Verifie les transitions et les donnees BLE avec un adaptateur simule.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   // Le faux adaptateur permet de piloter les annonces et notifications en Dart.
   group('BleService', () {
     // Un appareil sans UUID OMED doit etre ignore; un appareil compatible peut
@@ -51,15 +53,73 @@ void main() {
         expect(adapter.servicesDiscovered, isTrue);
         expect(adapter.sensorValuesSubscribed, isTrue);
 
-        adapter.sensorValueController.add('ANALOG_VALUE:1732'.codeUnits);
+        adapter.sensorValueController.add(
+          '{"type":"analog_values","gpio26":100,"gpio32":200,"gpio33":300,"gpio34":1732,"gpio35":400}'
+              .codeUnits,
+        );
         await Future<void>.delayed(Duration.zero);
         expect(service.lastSensorValue, 1732);
+
+        adapter.sensorValueController.add('ANALOG_VALUE:2048'.codeUnits);
+        await Future<void>.delayed(Duration.zero);
+        expect(service.lastSensorValue, 2048);
 
         await service.disconnect();
         expect(adapter.connectedDeviceId, isNull);
         expect(service.status, BleStatus.ready);
       },
     );
+
+    test('calibrates and normalizes all five sensor values', () async {
+      final adapter = _FakeBleAdapter();
+      final service = BleService(adapter: adapter);
+      addTearDown(() async {
+        await service.shutdown();
+        service.dispose();
+      });
+
+      await service.initialize();
+      await service.startScan();
+      adapter.scanController.add(
+        BleDevice(
+          deviceId: 'omed-device',
+          name: 'OMED Controller',
+          services: const [omedBleServiceUuid],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await service.stopScan();
+      await service.connect(service.devices.single);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final minCapture = service.calibrateFlexMin();
+      await Future<void>.delayed(Duration.zero);
+      adapter.sensorValueController.add(
+        '{"type":"analog_values","gpio26":500,"gpio32":500,"gpio33":500,"gpio34":500,"gpio35":500}'
+            .codeUnits,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(await minCapture, isNull);
+
+      final maxCapture = service.calibrateFlexMax();
+      await Future<void>.delayed(Duration.zero);
+      adapter.sensorValueController.add(
+        '{"type":"analog_values","gpio26":1500,"gpio32":1500,"gpio33":1500,"gpio34":1500,"gpio35":1500}'
+            .codeUnits,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(await maxCapture, isNull);
+
+      expect(service.isCalibrated, isTrue);
+      expect(
+        service.calibratedSensorValues.keys,
+        unorderedEquals(BleService.sensorIds),
+      );
+      for (final value in service.calibratedSensorValues.values) {
+        expect(value, closeTo(100, 0.01));
+      }
+      await service.disconnect();
+    });
 
     // Aucun scan ne doit demarrer si le systeme signale Bluetooth eteint.
     test('does not scan when Bluetooth is powered off', () async {
@@ -93,6 +153,7 @@ class _FakeBleAdapter implements BleAdapter {
   bool scanStarted = false;
   bool servicesDiscovered = false;
   bool sensorValuesSubscribed = false;
+  bool mtuRequested = false;
 
   /// Flux d'annonces et d'etats dont les tests injectent les evenements.
   @override
@@ -144,6 +205,11 @@ class _FakeBleAdapter implements BleAdapter {
   @override
   Future<void> discoverServices(String deviceId) async {
     servicesDiscovered = true;
+  }
+
+  @override
+  Future<void> requestMtu(String deviceId, int mtu) async {
+    mtuRequested = true;
   }
 
   /// Simule la deconnexion et notifie l'abonne.

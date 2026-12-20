@@ -50,6 +50,7 @@ namespace
         message, sizeof(message),
         "{\"type\":\"analog_values\",\"gpio26\":%d,\"gpio32\":%d,\"gpio33\":%d,\"gpio34\":%d,\"gpio35\":%d}",
         values[0], values[1], values[2], values[3], values[4]);
+    // Le message envoyé sera du style : {"type":"analog_values","gpio26":711,"gpio32":587,"gpio33":285,"gpio34":4095,"gpio35":304}
     if (messageLength <= 0 || messageLength >= sizeof(message))
       return;
 
@@ -130,7 +131,8 @@ void setup()
   Serial.println("OMED BLE advertising started; it remains available until connected.");
   Serial.print("Service UUID: ");
   Serial.println(kServiceUuid);
-  Serial.println("Analog sensor inputs: GPIO32, GPIO33, GPIO34, GPIO35, GPIO36 (ADC1), range 0-4095.");
+  Serial.println(
+      "Analog inputs: GPIO26 (ADC2), GPIO32-GPIO35 (ADC1), range 0-4095.");
 }
 
 void loop()

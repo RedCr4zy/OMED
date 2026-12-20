@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+//import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'dart:io';
 
 import 'constants/colors.dart';
+import 'widgets/background.dart';
+import 'theme/app_theme.dart';
 
 import 'package:google_sign_in_all_platforms/google_sign_in_all_platforms.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -18,15 +21,10 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 /// Les methodes renvoient la session creee, ou `null` lorsque le flux OAuth
 /// desktop attend encore son retour par lien profond.
 class AuthService {
-  // Le client Google lit ses identifiants depuis l'environnement local.
-  // Un secret livre dans une application cliente ne constitue pas un secret prive.
-  final _googleSignIn = GoogleSignIn(
-    params: GoogleSignInParams(
-      clientId: dotenv.env['googleClientId'],
-      clientSecret: dotenv.env['googleClientSecret'],
-      redirectPort: 8000,
-    ),
-  );
+  // Android utilise uniquement l'identifiant OAuth public Web.
+  // Sur desktop, Supabase ouvre le navigateur directement et aucun plugin
+  // Google natif ni secret OAuth n'est necessaire.
+  GoogleSignIn? _googleSignIn;
 
   // Client Supabase initialise dans main.dart.
   final _supabase = Supabase.instance.client;
@@ -41,20 +39,39 @@ class AuthService {
   /// `omed://login-callback/`; l'etat de session est alors diffuse par Supabase.
   Future<Session?> signInWithGoogle() async {
     if (Platform.isAndroid) {
-      final credentials = await _googleSignIn.signIn();
+      try {
+        final googleClientId = dotenv.env['googleClientId'];
+        if (googleClientId == null ||
+            googleClientId.isEmpty ||
+            googleClientId.contains('votre-client-web') ||
+            !googleClientId.endsWith('.apps.googleusercontent.com')) {
+          throw StateError(
+            'googleClientId est absent ou invalide dans lib/.env.local.',
+          );
+        }
 
-      if (credentials == null) {
-        print('GOOGLE : credentials == null');
-        return null;
+        _googleSignIn ??= GoogleSignIn(
+          params: GoogleSignInParams(clientId: googleClientId),
+        );
+        final credentials = await _googleSignIn!.signInOnline();
+
+        if (credentials == null) {
+          return null;
+        }
+
+        if (credentials.idToken == null) {
+          throw Exception('Google n\'a retourné aucun ID Token');
+        }
+
+        final response = await _supabase.auth.signInWithIdToken(
+          provider: OAuthProvider.google,
+          idToken: credentials.idToken!,
+          accessToken: credentials.accessToken,
+        );
+        return response.session;
+      } catch (e) {
+        rethrow;
       }
-
-      final response = await _supabase.auth.signInWithIdToken(
-        provider: OAuthProvider.google,
-        idToken: credentials.idToken!,
-        accessToken: credentials.accessToken,
-      );
-
-      return response.session;
     }
 
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
@@ -79,7 +96,9 @@ class AuthService {
       return null;
     }
 
-    return null;
+    throw UnsupportedError(
+      'La connexion Google n’est pas encore prise en charge sur cette plateforme.',
+    );
   }
 
   /// Cree un compte Supabase avec une adresse email et un mot de passe.
@@ -104,7 +123,7 @@ class AuthService {
 
   /// Ferme les sessions Google locales puis Supabase.
   Future<void> signOut() async {
-    await _googleSignIn.signOut();
+    await _googleSignIn?.signOut();
     await _supabase.auth.signOut();
   }
 
@@ -135,6 +154,7 @@ class _WelcomeState extends State<Welcome> {
 
     _emailController = TextEditingController();
     _passwordController = TextEditingController();
+    _confirmPasswordController = TextEditingController();
   }
 
   /// Libere les controleurs et le notifier quand la page est retiree.
@@ -142,6 +162,7 @@ class _WelcomeState extends State<Welcome> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _confirmPasswordController.dispose();
     _obscureText.dispose();
     super.dispose();
   }
@@ -149,6 +170,7 @@ class _WelcomeState extends State<Welcome> {
   // Controleurs de formulaire, service d'authentification et etat des boutons.
   late TextEditingController _emailController;
   late TextEditingController _passwordController;
+  late TextEditingController _confirmPasswordController;
   final _auth = AuthService();
   bool _googleLoading = false;
   bool _emailLoading = false;
@@ -166,25 +188,18 @@ class _WelcomeState extends State<Welcome> {
   Future<void> _signInWithGoogle() async {
     setState(() => _googleLoading = true);
     try {
-      final session = await _auth.signInWithGoogle();
-      if (session != null && mounted) {
-        Navigator.of(context).pop();
-
-        Navigator.pushReplacementNamed(context, '/home');
-      } else if (Platform.isLinux && mounted) {
-        Navigator.of(context).pop();
-      }
+      await _auth.signInWithGoogle();
     } on AuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Erreur: ${e.message}')));
-        print('Erreur: ${e.message}');
+        debugPrint('Erreur: ${e.message}');
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Erreur: $e')));
-        print('Erreur: $e');
+        debugPrint('Erreur: $e');
       }
     } finally {
       if (mounted) setState(() => _googleLoading = false);
@@ -196,19 +211,27 @@ class _WelcomeState extends State<Welcome> {
     setState(() => _emailLoading = true);
     try {
       final session = await _auth.signUpWithEmail(email, password);
-      if (session != null && mounted) {
-        Navigator.of(context).pop();
-        Navigator.pushReplacementNamed(context, '/home');
+      if (mounted && session == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Compte créé. Vérifiez votre adresse e-mail pour confirmer '
+              'votre inscription.',
+            ),
+          ),
+        );
       }
     } on AuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Erreur: ${e.message}')));
+        debugPrint('Erreur: ${e.message}');
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Erreur: $e')));
+        debugPrint('Erreur: $e');
       }
     } finally {
       if (mounted) setState(() => _emailLoading = false);
@@ -219,20 +242,18 @@ class _WelcomeState extends State<Welcome> {
   Future<void> _signInWithEmail(String email, String password) async {
     setState(() => _emailLoading = true);
     try {
-      final session = await _auth.signInWithEmail(email, password);
-      if (session != null && mounted) {
-        Navigator.of(context).pop();
-        Navigator.pushReplacementNamed(context, '/home');
-      }
+      await _auth.signInWithEmail(email, password);
     } on AuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Erreur: ${e.message}')));
+        debugPrint('Erreur: ${e.message}');
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Erreur: $e')));
+        debugPrint('Erreur: $e');
       }
     } finally {
       if (mounted) setState(() => _emailLoading = false);
@@ -249,200 +270,178 @@ class _WelcomeState extends State<Welcome> {
   Widget _signupPupopDialog(BuildContext context) {
     return AlertDialog(
       backgroundColor: AppColors.secondarySurface,
-      insetPadding: EdgeInsets.symmetric(
-        horizontal: MediaQuery.of(context).size.width * 0.1,
-        vertical: MediaQuery.of(context).size.height * 0.1,
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppTheme.compactPagePadding,
+        vertical: AppTheme.pagePadding,
       ),
-      contentPadding: EdgeInsets.all(24),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              "Se connecter",
-              style: TextStyle(color: AppColors.textPrimary, fontSize: 24),
-            ),
-            SizedBox(height: 32),
-            Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // =========================================
-                  //             Champ adresse email
-                  // =========================================
-                  // Le validateur controle la presence et le format avant envoi.
-                  TextFormField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    style: TextStyle(color: AppColors.primarySurface),
-                    cursorColor: AppColors.primarySurface,
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return "Email requis";
-                      }
-                      if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,}$')
-                          .hasMatch(value)) {
-                        return "Email invalide";
-                      }
-                      return null;
-                    },
-                    decoration: InputDecoration(
-                      labelText: 'Email',
-                      labelStyle: TextStyle(
-                        color: const Color.fromARGB(255, 68, 68, 68),
-                      ),
-                      border: WidgetStateInputBorder.resolveWith((states) {
-                        if (states.contains(WidgetState.focused)) {
-                          return OutlineInputBorder(
-                            borderSide: BorderSide(
-                              color: AppColors.primarySurface,
-                              width: 2,
-                            ),
-                            borderRadius: BorderRadius.circular(20),
-                          );
+      contentPadding: const EdgeInsets.all(AppTheme.cardPadding),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppTheme.authMaxWidth),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                "Créer un compte",
+                style: TextStyle(color: AppColors.textPrimary, fontSize: 24),
+              ),
+              SizedBox(height: 32),
+              Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // =========================================
+                    //             Champ adresse email
+                    // =========================================
+                    // Le validateur controle la presence et le format avant envoi.
+                    TextFormField(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      style: TextStyle(color: AppColors.primarySurface),
+                      cursorColor: AppColors.primarySurface,
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return "Email requis";
                         }
-                        if (states.contains(WidgetState.hovered)) {
-                          return OutlineInputBorder(
-                            borderSide: BorderSide(
-                              color: AppColors.textSecondary,
-                              width: 2,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          );
+                        if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,}$')
+                            .hasMatch(value)) {
+                          return "Email invalide";
                         }
-                        return OutlineInputBorder(
-                          borderSide: BorderSide(color: Colors.grey),
-                          borderRadius: BorderRadius.circular(5),
-                        );
-                      }),
+                        return null;
+                      },
+                      decoration: const InputDecoration(labelText: 'Email'),
                     ),
-                  ),
-                  SizedBox(height: 32),
+                    SizedBox(height: 32),
 
-                  // =========================================
-                  //               Champ mot de passe
-                  // =========================================
-                  // Le notifier reconstruit seulement ce champ pour le bouton oeil.
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _obscureText,
-                    builder: (context, obscure, _) {
-                      return TextFormField(
-                        controller: _passwordController,
+                    // =========================================
+                    //               Champ mot de passe
+                    // =========================================
+                    // Le notifier reconstruit seulement ce champ pour le bouton oeil.
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _obscureText,
+                      builder: (context, obscure, _) {
+                        return TextFormField(
+                          controller: _passwordController,
+                          obscureText: obscure,
+                          style: TextStyle(color: AppColors.textPrimary),
+                          cursorColor: AppColors.primarySurface,
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return "Mot de passe requis";
+                            }
+                            if (value.length < 6) {
+                              return "Minimum 6 caractères";
+                            }
+                            return null;
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Mot de passe',
+                            suffixIcon: IconButton(
+                              onPressed: _toggleVisibility,
+                              icon: Icon(
+                                obscure
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _obscureText,
+                      builder: (context, obscure, _) => TextFormField(
+                        controller: _confirmPasswordController,
                         obscureText: obscure,
-                        style: TextStyle(color: AppColors.textPrimary),
-                        cursorColor: AppColors.primarySurface,
+                        textInputAction: TextInputAction.done,
                         validator: (value) {
                           if (value == null || value.isEmpty) {
-                            return "Mot de passe requis";
+                            return 'Confirmez votre mot de passe';
                           }
-                          if (value.length < 6) {
-                            return "Minimum 6 caractères";
+                          if (value != _passwordController.text) {
+                            return 'Les mots de passe ne correspondent pas';
                           }
                           return null;
                         },
-                        decoration: InputDecoration(
-                          labelText: 'Mot de passe',
-                          labelStyle: TextStyle(
-                            color: const Color.fromARGB(255, 68, 68, 68),
-                          ),
-                          border: WidgetStateInputBorder.resolveWith((states) {
-                            if (states.contains(WidgetState.focused)) {
-                              return OutlineInputBorder(
-                                borderSide: BorderSide(
-                                  color: AppColors.primarySurface,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(20),
-                              );
-                            }
-                            if (states.contains(WidgetState.hovered)) {
-                              return OutlineInputBorder(
-                                borderSide: BorderSide(
-                                  color: AppColors.textSecondary,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(10),
-                              );
-                            }
-                            return OutlineInputBorder(
-                              borderSide: BorderSide(color: Colors.grey),
-                              borderRadius: BorderRadius.circular(5),
-                            );
-                          }),
-                          suffixIcon: IconButton(
-                            onPressed: _toggleVisibility,
-                            icon: Icon(
-                              obscure ? Icons.visibility_off : Icons.visibility,
-                            ),
-                          ),
+                        decoration: const InputDecoration(
+                          labelText: 'Confirmer le mot de passe',
                         ),
-                      );
-                    },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: 32),
+
+              // =========================================
+              //       Bouton valider l'inscription
+              // =========================================
+              // Cree le compte uniquement si tous les validateurs reussissent.
+              ElevatedButton(
+                onPressed: _emailLoading
+                    ? null
+                    : () {
+                        if (_formKey.currentState!.validate()) {
+                          _signUpWithEmail(
+                            _emailController.text,
+                            _passwordController.text,
+                          );
+                        }
+                      },
+                child: _emailLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        'Créer le compte',
+                        style: TextStyle(color: AppColors.background),
+                      ),
+              ),
+
+              // Separateur visuel entre la creation par email et Google.
+              SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(child: Divider(thickness: 1)),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Text("OU", style: TextStyle(color: Colors.grey)),
                   ),
+                  Expanded(child: Divider(thickness: 1)),
                 ],
               ),
-            ),
-            SizedBox(height: 32),
+              SizedBox(height: 32),
 
-            // =========================================
-            //       Bouton valider l'inscription
-            // =========================================
-            // Cree le compte uniquement si tous les validateurs reussissent.
-            ElevatedButton(
-              onPressed: () {
-                if (_formKey.currentState!.validate()) {
-                  _signUpWithEmail(
-                    _emailController.text,
-                    _passwordController.text,
-                  );
-                }
-              },
-              child: Text(
-                'Valider',
-                style: TextStyle(color: AppColors.background),
-              ),
-            ),
-
-            // Separateur visuel entre la creation par email et Google.
-            SizedBox(height: 32),
-            Row(
-              children: [
-                Expanded(child: Divider(thickness: 1)),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: Text("OU", style: TextStyle(color: Colors.grey)),
+              // =========================================
+              //       Bouton connexion Google
+              // =========================================
+              // Le bouton est desactive pendant l'appel et montre un indicateur.
+              ElevatedButton.icon(
+                icon: FaIcon(
+                  FontAwesomeIcons.google,
+                  color: AppColors.background,
                 ),
-                Expanded(child: Divider(thickness: 1)),
-              ],
-            ),
-            SizedBox(height: 32),
-
-            // =========================================
-            //       Bouton connexion Google
-            // =========================================
-            // Le bouton est desactive pendant l'appel et montre un indicateur.
-            ElevatedButton.icon(
-              icon: FaIcon(
-                FontAwesomeIcons.google,
-                color: AppColors.background,
+                label: _googleLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text(
+                        "Continuer avec google",
+                        style: TextStyle(color: AppColors.background),
+                      ),
+                onPressed: _googleLoading ? null : _signInWithGoogle,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primarySurface,
+                ),
               ),
-              label: _googleLoading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text(
-                      "Continuer avec google",
-                      style: TextStyle(color: AppColors.background),
-                    ),
-              onPressed: _googleLoading ? null : _signInWithGoogle,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primarySurface,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -458,200 +457,157 @@ class _WelcomeState extends State<Welcome> {
   Widget _signinPupopDialog(BuildContext context) {
     return AlertDialog(
       backgroundColor: AppColors.secondarySurface,
-      insetPadding: EdgeInsets.symmetric(
-        horizontal: MediaQuery.of(context).size.width * 0.1,
-        vertical: MediaQuery.of(context).size.height * 0.1,
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppTheme.compactPagePadding,
+        vertical: AppTheme.pagePadding,
       ),
-      contentPadding: EdgeInsets.all(24),
+      contentPadding: const EdgeInsets.all(AppTheme.cardPadding),
       content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              "Se connecter",
-              style: TextStyle(color: AppColors.textPrimary, fontSize: 24),
-            ),
-            SizedBox(height: 32),
-            Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // =========================================
-                  //             Champ adresse email
-                  // =========================================
-                  // L'adresse doit etre presente et respecter le format attendu.
-                  TextFormField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    style: TextStyle(color: AppColors.primarySurface),
-                    cursorColor: AppColors.primarySurface,
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return "Email requis";
-                      }
-                      if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,}$')
-                          .hasMatch(value)) {
-                        return "Email invalide";
-                      }
-                      return null;
-                    },
-                    decoration: InputDecoration(
-                      labelText: 'Email',
-                      labelStyle: TextStyle(
-                        color: const Color.fromARGB(255, 68, 68, 68),
-                      ),
-                      border: WidgetStateInputBorder.resolveWith((states) {
-                        if (states.contains(WidgetState.focused)) {
-                          return OutlineInputBorder(
-                            borderSide: BorderSide(
-                              color: AppColors.primarySurface,
-                              width: 2,
-                            ),
-                            borderRadius: BorderRadius.circular(20),
-                          );
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: AppTheme.authMaxWidth),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                "Se connecter",
+                style: TextStyle(color: AppColors.textPrimary, fontSize: 24),
+              ),
+              SizedBox(height: 32),
+              Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // =========================================
+                    //             Champ adresse email
+                    // =========================================
+                    // L'adresse doit etre presente et respecter le format attendu.
+                    TextFormField(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      style: TextStyle(color: AppColors.primarySurface),
+                      cursorColor: AppColors.primarySurface,
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return "Email requis";
                         }
-                        if (states.contains(WidgetState.hovered)) {
-                          return OutlineInputBorder(
-                            borderSide: BorderSide(
-                              color: AppColors.textSecondary,
-                              width: 2,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          );
+                        if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,}$')
+                            .hasMatch(value)) {
+                          return "Email invalide";
                         }
-                        return OutlineInputBorder(
-                          borderSide: BorderSide(color: Colors.grey),
-                          borderRadius: BorderRadius.circular(5),
-                        );
-                      }),
+                        return null;
+                      },
+                      decoration: const InputDecoration(labelText: 'Email'),
                     ),
-                  ),
-                  SizedBox(height: 32),
+                    SizedBox(height: 32),
 
-                  // =========================================
-                  //               Champ mot de passe
-                  // =========================================
-                  // L'icone permet de basculer entre texte masque et visible.
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _obscureText,
-                    builder: (context, obscure, _) {
-                      return TextFormField(
-                        controller: _passwordController,
-                        obscureText: obscure,
-                        style: TextStyle(color: AppColors.textPrimary),
-                        cursorColor: AppColors.primarySurface,
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return "Mot de passe requis";
-                          }
-                          if (value.length < 6) {
-                            return "Minimum 6 caractères";
-                          }
-                          return null;
-                        },
-                        decoration: InputDecoration(
-                          labelText: 'Mot de passe',
-                          labelStyle: TextStyle(
-                            color: const Color.fromARGB(255, 68, 68, 68),
-                          ),
-                          border: WidgetStateInputBorder.resolveWith((states) {
-                            if (states.contains(WidgetState.focused)) {
-                              return OutlineInputBorder(
-                                borderSide: BorderSide(
-                                  color: AppColors.primarySurface,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(20),
-                              );
+                    // =========================================
+                    //               Champ mot de passe
+                    // =========================================
+                    // L'icone permet de basculer entre texte masque et visible.
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _obscureText,
+                      builder: (context, obscure, _) {
+                        return TextFormField(
+                          controller: _passwordController,
+                          obscureText: obscure,
+                          style: TextStyle(color: AppColors.textPrimary),
+                          cursorColor: AppColors.primarySurface,
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return "Mot de passe requis";
                             }
-                            if (states.contains(WidgetState.hovered)) {
-                              return OutlineInputBorder(
-                                borderSide: BorderSide(
-                                  color: AppColors.textSecondary,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(10),
-                              );
+                            if (value.length < 6) {
+                              return "Minimum 6 caractères";
                             }
-                            return OutlineInputBorder(
-                              borderSide: BorderSide(color: Colors.grey),
-                              borderRadius: BorderRadius.circular(5),
-                            );
-                          }),
-                          suffixIcon: IconButton(
-                            onPressed: _toggleVisibility,
-                            icon: Icon(
-                              obscure ? Icons.visibility_off : Icons.visibility,
+                            return null;
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Mot de passe',
+                            suffixIcon: IconButton(
+                              onPressed: _toggleVisibility,
+                              icon: Icon(
+                                obscure
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
+                              ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: 32),
+
+              // =========================================
+              //        Bouton valider la connexion
+              // =========================================
+              // Tente la connexion seulement si les champs sont valides.
+              ElevatedButton(
+                onPressed: _emailLoading
+                    ? null
+                    : () {
+                        if (_formKey.currentState!.validate()) {
+                          _signInWithEmail(
+                            _emailController.text,
+                            _passwordController.text,
+                          );
+                        }
+                      },
+                child: _emailLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        'Se connecter',
+                        style: TextStyle(color: AppColors.background),
+                      ),
+              ),
+
+              // Separation entre les deux methodes d'authentification.
+              SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(child: Divider(thickness: 1)),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Text("OU", style: TextStyle(color: Colors.grey)),
                   ),
+                  Expanded(child: Divider(thickness: 1)),
                 ],
               ),
-            ),
-            SizedBox(height: 32),
+              SizedBox(height: 32),
 
-            // =========================================
-            //        Bouton valider la connexion
-            // =========================================
-            // Tente la connexion seulement si les champs sont valides.
-            ElevatedButton(
-              onPressed: () {
-                if (_formKey.currentState!.validate()) {
-                  _signInWithEmail(
-                    _emailController.text,
-                    _passwordController.text,
-                  );
-                }
-              },
-              child: Text(
-                'Valider',
-                style: TextStyle(color: AppColors.background),
-              ),
-            ),
-
-            // Separation entre les deux methodes d'authentification.
-            SizedBox(height: 32),
-            Row(
-              children: [
-                Expanded(child: Divider(thickness: 1)),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: Text("OU", style: TextStyle(color: Colors.grey)),
+              // =========================================
+              //       Bouton connexion Google
+              // =========================================
+              // Reutilise le meme flux Google que le bouton d'inscription.
+              ElevatedButton.icon(
+                icon: FaIcon(
+                  FontAwesomeIcons.google,
+                  color: AppColors.background,
                 ),
-                Expanded(child: Divider(thickness: 1)),
-              ],
-            ),
-            SizedBox(height: 32),
-
-            // =========================================
-            //       Bouton connexion Google
-            // =========================================
-            // Reutilise le meme flux Google que le bouton d'inscription.
-            ElevatedButton.icon(
-              icon: FaIcon(
-                FontAwesomeIcons.google,
-                color: AppColors.background,
+                label: _googleLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text(
+                        "Continuer avec google",
+                        style: TextStyle(color: AppColors.background),
+                      ),
+                onPressed: _googleLoading ? null : _signInWithGoogle,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primarySurface,
+                ),
               ),
-              label: _googleLoading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text(
-                      "Continuer avec google",
-                      style: TextStyle(color: AppColors.background),
-                    ),
-              onPressed: _googleLoading ? null : _signInWithGoogle,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primarySurface,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -667,142 +623,83 @@ class _WelcomeState extends State<Welcome> {
       backgroundColor: AppColors.background,
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.maxWidth;
-          final height = constraints.maxHeight;
-
-          final circleSize = width * 0.3 * 3.25;
-
-          return Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned(
-                left: -(circleSize) / 2,
-                top: height * 0,
-                width: circleSize,
-                height: circleSize,
-                child: Image(
-                  image: AssetImage('lib/assets/bg-circle-glow.png'),
-                  fit: BoxFit.fill,
-                ),
-              ),
-
-              Positioned(
-                top: height * 0.7,
-                right: -(circleSize) / 1.5,
-                child: Image(
-                  image: AssetImage('lib/assets/bg-circle-glow.png'),
-                ),
-              ),
-              Center(
-                child: Column(
-                  children: [
-                    // Marque et avis indiquant que l'application est en beta.
-                    SizedBox(height: height * 0.2),
-                    Text(
-                      "OMED",
-                      style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 60,
-                      ),
+          final pagePadding = constraints.maxWidth < 480
+              ? AppTheme.compactPagePadding
+              : AppTheme.pagePadding;
+          return OmedBackground(
+            animated: true,
+            live: false,
+            child: SafeArea(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.all(pagePadding),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppTheme.authMaxWidth,
                     ),
-                    Text(
-                      "Omed est en version bêta, ",
-                      style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 14,
-                      ),
-                    ),
-                    Text(
-                      "merci de signaler les bugs potentiels",
-                      style: TextStyle(color: AppColors.textPrimary),
-                    ),
-                    SizedBox(height: height * 0.3),
-
-                    // =========================================
-                    //       Bouton connexion par email
-                    // =========================================
-                    // Ouvre la boite de dialogue du compte existant.
-                    SizedBox(
-                      height: height * 0.07,
-                      width: width * 0.75,
-                      child: ElevatedButton(
-                        onPressed: () => {
-                          showDialog(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(height: constraints.maxHeight < 600 ? 16 : 48),
+                        Text(
+                          'OMED',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.displaySmall
+                              ?.copyWith(fontSize: 56),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Omed est en version bêta. '
+                          'Merci de signaler les bugs potentiels.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        SizedBox(height: constraints.maxHeight < 600 ? 24 : 48),
+                        ElevatedButton(
+                          onPressed: () => showDialog(
                             context: context,
-                            builder: (BuildContext context) =>
-                                _signinPupopDialog(context),
+                            builder: (context) => _signinPupopDialog(context),
                           ),
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.secondarySurface,
+                          child: const Text('Connexion'),
                         ),
-                        child: Text(
-                          "Connexion",
-                          style: TextStyle(color: AppColors.primarySurface),
-                        ),
-                      ),
-                    ),
-
-                    SizedBox(height: height * 0.02),
-
-                    // =========================================
-                    //       Bouton creation de compte
-                    // =========================================
-                    // Ouvre le formulaire d'inscription.
-                    SizedBox(
-                      height: height * 0.07,
-                      width: width * 0.75,
-                      child: ElevatedButton(
-                        onPressed: () => {
-                          showDialog(
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: () => showDialog(
                             context: context,
-                            builder: (BuildContext context) =>
-                                _signupPupopDialog(context),
+                            builder: (context) => _signupPupopDialog(context),
                           ),
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primarySurface,
+                          child: const Text('Créer un compte'),
                         ),
-                        child: Text(
-                          "Créer un compte",
-                          style: TextStyle(color: AppColors.secondarySurface),
-                        ),
-                      ),
-                    ),
-
-                    SizedBox(height: height * 0.02),
-
-                    // =========================================
-                    //              Bouton credits
-                    // =========================================
-                    // Action visuelle provisoire tant que la page credits n'existe pas.
-                    SizedBox(
-                      height: height * 0.07,
-                      width: width * 0.75,
-                      child: ElevatedButton(
-                        onPressed: () => {print("Credits")},
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.transparent,
-                          elevation: 0,
-                          overlayColor: Colors.transparent,
-                          splashFactory: NoSplash.splashFactory,
-                        ),
-                        child: Text(
-                          "Crédits",
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 16,
-                            decoration: TextDecoration.underline,
-                            decorationThickness: 1,
-                            decorationColor: AppColors.textSecondary,
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('Crédits'),
+                              content: const Text(
+                                'Application : Alexis'
+                                '\nÉlectronique : Loan'
+                                '\nMécanique : Axel'
+                                '\nIdées : Landry',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context),
+                                  child: const Text('Fermer'),
+                                ),
+                              ],
+                            ),
                           ),
+                          child: const Text('Crédits'),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ],
+            ),
           );
         },
       ),

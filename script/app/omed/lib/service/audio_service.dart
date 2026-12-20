@@ -22,8 +22,10 @@ class AudioPreset {
   });
 
   final String name;
+
   /// Numero de banque MIDI du preset.
   final int bank;
+
   /// Numero de programme MIDI (0 a 127).
   final int program;
 }

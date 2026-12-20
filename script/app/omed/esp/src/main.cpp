@@ -7,14 +7,15 @@ constexpr char kServiceUuid[] = "fd3b6e10-0c0b-4b8e-9f5b-6e8f5d20a001";
 constexpr char kProtocolVersionUuid[] = "fd3b6e10-0c0b-4b8e-9f5b-6e8f5d20a002";
 constexpr char kSensorValueUuid[] = "fd3b6e10-0c0b-4b8e-9f5b-6e8f5d20a003";
 constexpr char kProtocolVersion[] = "1";
-constexpr uint8_t kSensorPin = 34;
+constexpr uint8_t kSensorPins[] = {26, 32, 33, 34, 35};
+constexpr size_t kSensorCount = sizeof(kSensorPins) / sizeof(kSensorPins[0]);
 constexpr uint32_t kSampleIntervalMs = 100;
 constexpr uint32_t kLogIntervalMs = 1000;
 
 NimBLECharacteristic* gSensorValue = nullptr;
 uint32_t gLastSampleMs = 0;
 uint32_t gLastLogMs = 0;
-int gLatestSensorValue = 0;
+int gLatestSensorValues[kSensorCount] = {};
 
 class ServerCallbacks final : public NimBLEServerCallbacks {
  public:
@@ -34,11 +35,14 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
 
 ServerCallbacks gServerCallbacks;
 
-void sendSensorValue(int value) {
+void sendSensorValues(const int* values) {
   if (gSensorValue == nullptr) return;
 
-  char message[24];
-  const int messageLength = snprintf(message, sizeof(message), "ANALOG_VALUE:%d", value);
+  char message[128];
+  const int messageLength = snprintf(
+      message, sizeof(message),
+      "{\"type\":\"analog_values\",\"gpio26\":%d,\"gpio32\":%d,\"gpio33\":%d,\"gpio34\":%d,\"gpio35\":%d}",
+      values[0], values[1], values[2], values[3], values[4]);
   if (messageLength <= 0 || messageLength >= sizeof(message)) return;
 
   gSensorValue->setValue(
@@ -49,11 +53,14 @@ void sendSensorValue(int value) {
 
 void setup() {
   Serial.begin(115200);
-  pinMode(kSensorPin, INPUT);
   analogReadResolution(12);
-  analogSetPinAttenuation(kSensorPin, ADC_11db);
+  for (size_t i = 0; i < kSensorCount; ++i) {
+    pinMode(kSensorPins[i], INPUT);
+    analogSetPinAttenuation(kSensorPins[i], ADC_11db);
+  }
 
   NimBLEDevice::init(kDeviceName);
+  NimBLEDevice::setMTU(128);
 
   NimBLEServer* server = NimBLEDevice::createServer();
   if (server == nullptr) {
@@ -105,21 +112,30 @@ void setup() {
   Serial.println("OMED BLE advertising started; it remains available until connected.");
   Serial.print("Service UUID: ");
   Serial.println(kServiceUuid);
-  Serial.println("Analog sensor input: GPIO34 (ADC1), range 0-4095.");
+  Serial.println(
+      "Analog inputs: GPIO26 (ADC2), GPIO32-GPIO35 (ADC1), range 0-4095.");
 }
 
 void loop() {
   const uint32_t now = millis();
   if (now - gLastSampleMs >= kSampleIntervalMs) {
     gLastSampleMs = now;
-    gLatestSensorValue = analogRead(kSensorPin);
-    sendSensorValue(gLatestSensorValue);
+    for (size_t i = 0; i < kSensorCount; ++i) {
+      gLatestSensorValues[i] = analogRead(kSensorPins[i]);
+    }
+    sendSensorValues(gLatestSensorValues);
   }
 
   if (now - gLastLogMs >= kLogIntervalMs) {
     gLastLogMs = now;
-    Serial.print("Analog sensor GPIO34: ");
-    Serial.print(gLatestSensorValue);
+    Serial.print("Analog values: ");
+    for (size_t i = 0; i < kSensorCount; ++i) {
+      if (i > 0) Serial.print(", ");
+      Serial.print("GPIO");
+      Serial.print(kSensorPins[i]);
+      Serial.print("=");
+      Serial.print(gLatestSensorValues[i]);
+    }
     Serial.println(" / 4095");
   }
 

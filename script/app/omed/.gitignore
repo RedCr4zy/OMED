@@ -44,6 +44,12 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 /lib/.env.local
+/android/local.properties
+google-services.json
+/lib/.env.local
+
+# PlatformIO build output
+**/.pio/
 
 # Widget Preview related
 .widget_preview/

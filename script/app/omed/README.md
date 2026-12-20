@@ -54,20 +54,21 @@ bibliothèques de macOS.
 
 ## Configuration locale
 
-Créer `lib/.env.local` localement avec les clés attendues par l’application :
+L’application lit sa configuration dans `lib/.env.local`. Créer ce fichier
+localement à partir de `lib/.env.example`, puis remplacer les valeurs d’exemple :
 
 ```dotenv
-supabaseUrl=
-supabasePublishableKey=
-googleClientId=
-googleClientSecret=
+supabaseUrl=https://votre-projet.supabase.co
+supabasePublishableKey=votre-cle-publiable
+googleClientId=votre-client-web.apps.googleusercontent.com
 ```
 
-Ce fichier est ignoré par Git et embarqué comme asset Flutter pour le
-fonctionnement actuel de l’authentification. Les valeurs d’un fichier embarqué
-dans une application cliente peuvent être extraites : ne jamais y placer une
-clé privée ou un secret qui protège une ressource. Fournir également la
-configuration Android Google Services requise pour le projet au moment du build.
+Le fichier est déclaré comme asset Flutter, donc son contenu est inclus dans
+chaque build et peut être extrait de l’application. N’y mettre que des valeurs
+publiques : URL Supabase, clé publishable/anon Supabase et client ID OAuth
+Google. Ne jamais y mettre le client secret Google, une clé `service_role`, un
+mot de passe ou une clé privée. Les secrets nécessaires côté serveur doivent
+rester dans une configuration serveur non distribuée avec l’application.
 
 ## Lancer et compiler
 
@@ -121,10 +122,13 @@ Windows empaquetée, déclarer les capacités Bluetooth et radios dans le manife
 du package Windows.
 
 Une fois connectée, l’application s’abonne à la caractéristique de notification
-`fd3b6e10-0c0b-4b8e-9f5b-6e8f5d20a003`. Un capteur analogique peut être raccordé
-à GPIO34 (ADC1), avec une masse commune. Le signal analogique doit rester entre
-0 et 3,3 V. L’ESP32 transmet `ANALOG_VALUE:<valeur>` à 10 mesures par seconde;
-l’application affiche la dernière mesure sur une échelle de 0 à 4095.
+`fd3b6e10-0c0b-4b8e-9f5b-6e8f5d20a003`. Le firmware de référence lit cinq capteurs analogiques sur GPIO26 (ADC2), puis
+GPIO32 à GPIO35 (ADC1);
+chaque capteur doit partager la masse de l’ESP32 et son signal doit rester entre
+0 et 3,3 V. Toutes les 100 ms, l’ESP32 envoie un instantané JSON contenant les
+cinq valeurs brutes (0 à 4095). L’application les utilise pour afficher la
+flexion et calibrer le gant. Après calibration, le curseur Sensibilité de
+l’écran Synthétiseur règle de 10 à 90 % le seuil de déclenchement du GPIO33.
 
 ## Tests et limites de validation
 

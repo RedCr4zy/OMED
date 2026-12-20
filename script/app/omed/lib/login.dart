@@ -138,15 +138,15 @@ class AuthService {
 //       Page d'accueil / authentification
 // =========================================
 /// Ecran d'accueil qui ouvre les dialogues de connexion et d'inscription.
-class Welcome extends StatefulWidget {
-  const Welcome({super.key});
+class Login extends StatefulWidget {
+  const Login({super.key});
 
   @override
-  State<Welcome> createState() => _WelcomeState();
+  State<Login> createState() => _LoginState();
 }
 
 /// Maintient les champs, validations et etats de chargement des formulaires.
-class _WelcomeState extends State<Welcome> {
+class _LoginState extends State<Login> {
   /// Cree les controleurs des deux champs de saisie.
   @override
   void initState() {

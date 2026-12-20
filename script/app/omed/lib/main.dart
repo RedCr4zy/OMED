@@ -12,7 +12,7 @@ import 'home.dart';
 import 'gauntlet.dart';
 import 'service/audio_service.dart';
 import 'service/ble_service.dart';
-import 'welcome.dart';
+import 'login.dart';
 import 'theme/app_theme.dart';
 
 /// Point d'entree de l'application.
@@ -172,15 +172,15 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
 
       // Une session valide ouvre directement l'accueil; sinon, affiche la connexion.
       //Version finale
-      /*home: Supabase.instance.client.auth.currentSession != null
+      home: Supabase.instance.client.auth.currentSession != null
           ? Home()
-          : Welcome(),*/
+          : Login(),
         //Pour éviter la connexion
         /*home: Supabase.instance.client.auth.currentSession != null
           ? GauntletTab.isConnected ? Home() : GauntletTab()
-          : Welcome(),*/
+          : Login(),*/
       //Forcer la connexion
-      home: Welcome(),
+      //home: Login(),
       // Route nommee utilisee apres une authentification reussie.
       initialRoute: '/',
       routes: {

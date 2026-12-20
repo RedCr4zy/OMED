@@ -281,9 +281,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               final pagePadding = constraints.maxWidth < 480
                   ? AppTheme.compactPagePadding
                   : AppTheme.pagePadding;
-              return SingleChildScrollView(
-                padding: EdgeInsets.all(pagePadding),
-                child: Center(
+              return Center(
+                child: Padding(
+                  padding: EdgeInsetsGeometry.all(pagePadding),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(
                       maxWidth: AppTheme.contentMaxWidth,
@@ -315,6 +315,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Padding(
         padding: const EdgeInsets.all(AppTheme.cardPadding),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Etat du moteur et indication de progression lors du chargement.
